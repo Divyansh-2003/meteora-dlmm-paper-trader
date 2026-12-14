@@ -62,7 +62,7 @@ class BinRecorder(threading.Thread):
                     snap = onchain.snapshot(m.address)
                     now = time.time()
                     self.ledger.bin_snapshot(now, m.address, snap)
-                    self.engine.set_bin_liquidity(m, now, snap["active_id"], snap["bins"])
+                    self.engine.set_bin_liquidity(m, now, snap["active_id"], snap["bins"], snap["arrays"])
                     self.count += 1
                 except Exception as e:  # never let recording take the trader down
                     self.errors += 1

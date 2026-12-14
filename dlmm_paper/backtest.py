@@ -122,7 +122,7 @@ def run_recording(sim: SimConfig, books: list[BookConfig], source: Ledger, ledge
     log(f"replaying {len(events)} recorded bars across {len(metas)} pools")
     engine = Engine(sim, books, ledger, run, log=log if verbose else (lambda s: None))
     last: dict[str, PoolMeta] = {}
-    snaps = source.rows("SELECT ts, pool, active_id, bins FROM bin_snapshots ORDER BY ts")
+    snaps = source.rows("SELECT ts, pool, active_id, bins, arrays FROM bin_snapshots ORDER BY ts")
     si = 0
     pending: dict[str, dict] = {}   # pool -> its latest snapshot not yet handed to the engine
     for m, bar in events:
@@ -131,7 +131,8 @@ def run_recording(sim: SimConfig, books: list[BookConfig], source: Ledger, ledge
             si += 1
         r = pending.pop(m.address, None)
         if r:   # taken during this bar: valued at the bar's opening price, the last one seen before it
-            engine.set_bin_liquidity(replace(m, price=bar.o), r["ts"], r["active_id"], unpack_bins(r["bins"]))
+            engine.set_bin_liquidity(replace(m, price=bar.o), r["ts"], r["active_id"], unpack_bins(r["bins"]),
+                                     json.loads(r["arrays"]) if r["arrays"] else None)
         last[m.address] = m
         engine.on_bar(m, bar, allow_entries=bar.dt <= sim.stale_after_s)
     engine.close_all(last, "end_of_data")

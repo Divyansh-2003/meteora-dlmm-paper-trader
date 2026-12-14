@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import struct
+from typing import Optional
 
 from .net import rpc_read
 
@@ -85,18 +87,32 @@ def _accounts(addresses: list[str]) -> tuple[int, list]:
     return r["context"]["slot"], [base64.b64decode(v["data"][0]) if v else None for v in r["value"]]
 
 
-def snapshot(lb_pair: str, arrays_each_side: int = 1) -> dict:
-    """Current active bin and every non-empty bin in the bin arrays around it."""
+MAX_ARRAYS_EACH_SIDE = 4
+
+
+def arrays_for_depth(bin_step_bps: float, depth_pct: float = 0.9) -> int:
+    """Bin arrays needed on one side of the active bin to cover a range `depth_pct` below the price."""
+    bins = math.ceil(-math.log(1 - depth_pct) / math.log(1 + bin_step_bps / 1e4))
+    return max(1, min(MAX_ARRAYS_EACH_SIDE, math.ceil(bins / BINS_PER_ARRAY)))
+
+
+def snapshot(lb_pair: str, arrays_each_side: Optional[int] = None) -> dict:
+    """Current active bin, every non-empty bin in the bin arrays around it, and which of those arrays exist."""
     _, (pair,) = _accounts([lb_pair])
     if pair is None:
         raise ValueError(f"no LbPair account at {lb_pair}")
     active_id, bin_step = decode_active_id(pair)
     centre = bin_array_index(active_id)
-    addrs = [bin_array_address(lb_pair, i) for i in range(centre - arrays_each_side, centre + arrays_each_side + 1)]
+    if arrays_each_side is None:
+        arrays_each_side = arrays_for_depth(bin_step)
+    indexes = list(range(centre - arrays_each_side, centre + arrays_each_side + 1))
+    addrs = [bin_array_address(lb_pair, i) for i in indexes]
     slot, datas = _accounts([lb_pair] + addrs)
     active_id, bin_step = decode_active_id(datas[0])
-    bins = []
-    for d in datas[1:]:
+    bins, present = [], []
+    for i, d in zip(indexes, datas[1:]):
         if d and len(d) >= BIN_ARRAY_HEADER + BINS_PER_ARRAY * BIN_SIZE:
+            present.append(i)
             bins += [b for b in decode_bin_array(d)[1] if b[1] or b[2]]
-    return {"slot": slot, "active_id": active_id, "bin_step": bin_step, "bins": bins}
+    return {"slot": slot, "active_id": active_id, "bin_step": bin_step, "bins": bins,
+            "arrays": {"lo": indexes[0], "hi": indexes[-1], "present": present}}

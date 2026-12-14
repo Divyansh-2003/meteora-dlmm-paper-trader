@@ -17,6 +17,8 @@ scripts/collect_until.sh "2026-12-15 10:00 IST" paper.sqlite       # keep it run
 python3 -m dlmm_paper --db paper.sqlite report --run tonight       # summary of a run
 python3 -m dlmm_paper --db out.sqlite replay --from-db paper.sqlite  # re-run strategies over recorded samples
 python3 -m dlmm_paper --db bt.sqlite backtest --universe 20 --hours 24  # replay public 1-minute candles
+python3 -m dlmm_paper --db h.sqlite --books all history --days 60    # 60-day replay of every qualifying pool
+python3 -m dlmm_paper --books all --db paper.sqlite live           # default books plus the research variants
 python3 -m dlmm_paper config > my.json                             # dump defaults; edit; pass with --config my.json
 python3 -m pytest -q
 ```
@@ -31,6 +33,15 @@ delete it to resume. Entries also pause by themselves when data is stale.
   active pools plus every pool with an open position.
 - **Books** (`dlmm_paper/config.py`): Spot at 30 %, 50 % and 70 % below price, a support-anchored Spot, a defensive
   bid-ask at 75 %, and a slow-cook book. Each runs with a $10, $100 and $1,000 virtual wallet side by side.
+- **Research books** (`--books research` or `all`): nine of the twelve variants in
+  `strategies/research_variants.yaml` as `rv_*` books, keeping each variant's range, shape, bin step, sizing and
+  numeric exits. All of them enter on the engine's 5-minute volume trigger; the chart-indicator entries and exits
+  (Supertrend, RSI, MACD), multi-layer positions and holder screens are not modelled. `RESEARCH_NOT_MODELLED` in
+  `config.py` lists what each book leaves out, and `RESEARCH_UNSUPPORTED` the three variants that are not built
+  (`dip_hunter`, `anti_sawtooth`, `meridian_smart_wallet`) and why.
+- **History**: `history` replays Meteora's own 5-minute candles and fee history for every SOL-paired pool created
+  in the window with enough lifetime fees, including pools that have since died, plus today's most active older
+  pools. Days below a volume floor are replayed as one daily bar (exits only).
 - **Signals**: every evaluated entry is written to `signals` with its timestamp, accepted or rejected, the rejection
   reasons and the features it was judged on.
 - **Sizing**: a position is the smallest of: a wallet fraction, the remaining exposure budget, a share of the SOL
@@ -59,9 +70,16 @@ delete it to resume. Entries also pause by themselves when data is stale.
   (half of TVL spread evenly over the bins within 50 % below price). Volume inside a 15 s interval is spread evenly
   along a straight price path because the public APIs have no per-swap history.
 - **Historical backtests are weaker than live.** There is no historical bin liquidity or TVL, so `backtest` always
-  uses the assumed-liquidity model and today's TVL. Use it to compare variants, not to predict returns.
-- **Costs**: transaction fees per open/close/swap and position resize transactions are charged. Position rent is
-  refundable and not charged; new bin-array rent (about 0.075 SOL, not refundable) is off by default
-  (`bin_array_rent_sol`). Priority fees and failed transactions are not modelled.
+  uses the assumed-liquidity model and today's TVL, and its universe is today's most active pools (survivors only). Use it to compare variants, not to predict returns.
+- **`history` is the weakest mode.** Bars are 5 minutes, so anything faster than that is invisible. TVL has no
+  public history and is assumed to be `hist_tvl_per_vol24h` (0.45, today's median across active pools) times
+  trailing 24-hour volume; per-bin liquidity is the assumed model; holder counts and token supply are today's.
+  Re-run with `--set hist_tvl_per_vol24h=...` to see how much the result depends on it.
+- **Costs**: every transaction (open, each resize, close, exit swap) pays the base fee `tx_fee_sol` (0.000005 SOL)
+  plus `priority_fee_sol` (0.001 SOL, an assumption; real priority fees vary with congestion). Each bin array the
+  range needs that does not exist on-chain costs `bin_array_rent_sol` (0.075 SOL, not refundable). Live knows
+  which arrays exist from the bin snapshot; where there is no snapshot (always in `backtest` and `history`),
+  `unknown_bin_array_new_frac` of the needed arrays are assumed missing, 0 by default, so those modes understate
+  rent on fresh pools. Position rent is refundable and not charged. Failed transactions are not modelled.
 - **Strategy**: the gates and exits are built from the public notes in `docs/research/` and the supplied material.
   They do not reproduce any trader's private or discretionary logic.

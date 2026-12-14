@@ -303,3 +303,103 @@ def test_token_only_bins_and_unmeasured_bins_still_compete():
     assert comp(3) == 0.0                     # measured and empty
     flat, _ = Engine(SimConfig(wallets_usd=(100.0,)), [BookConfig("b")], Ledger(), "t").competitor(m, T0 + 1)
     assert comp(500) == flat(500) > 0         # beyond the fetched bin arrays: modelled, not zero
+
+
+# ---------------------------------------------------------------- rent, priority fees, research books, history
+def test_priority_fee_is_charged_on_every_transaction():
+    costs = []
+    for prio in (0.0, 0.002):
+        e, led = engine(sim=SimConfig(wallets_usd=(100.0,), priority_fee_sol=prio))
+        m = meta()
+        n = warm(e, m)
+        for i in range(n, n + 12):
+            e.on_bar(m, bar(i))
+        e.close_all({m.address: m}, "end")
+        rows = led.rows("SELECT tx_cost_sol FROM positions WHERE closed_ts IS NOT NULL")
+        assert rows
+        costs.append(rows[0]["tx_cost_sol"])
+    assert costs[1] > costs[0]
+    assert (costs[1] - costs[0]) / 0.002 == pytest.approx(round((costs[1] - costs[0]) / 0.002))
+
+
+@pytest.mark.parametrize("present,one_array,two_arrays", [([-2, -1, 0], 0, 0), ([-1, 0], 0, 1), ([0], 1, 2)])
+def test_missing_bin_arrays_charge_rent_and_existing_ones_do_not(present, one_array, two_arrays):
+    m = meta()   # SOL is token Y, so the position sits in bins -1 downward: -1..-70 is array -1, then array -2
+    e, _ = engine()
+    e.set_bin_liquidity(m, T0, 0, [], {"lo": -2, "hi": 1, "present": present})
+    assert e.new_bin_arrays(m, T0 + 10, 70) == (one_array, "onchain")
+    assert e.new_bin_arrays(m, T0 + 10, 100) == (two_arrays, "onchain")
+
+
+def test_rent_is_part_of_the_position_cost_and_wallet_balance():
+    sim = SimConfig(wallets_usd=(1000.0,), bin_array_rent_sol=0.075, unknown_bin_array_new_frac=1.0)
+    e, led = engine(sim=sim)
+    m = meta()
+    n = warm(e, m)
+    book = e.books[0]
+    assert book.open
+    t = next(iter(book.open.values()))
+    assert t.rent_sol > 0
+    assert book.free_sol == pytest.approx(book.start_sol - t.pos.size_sol - t.rent_sol)
+    del n
+    e.close_all({m.address: m}, "end")
+    row = led.rows("SELECT * FROM positions")[0]
+    assert row["tx_cost_sol"] >= t.rent_sol
+    assert book.free_sol == pytest.approx(book.start_sol + row["net_pnl_sol"])
+
+
+def test_stale_array_snapshot_falls_back_to_the_assumption():
+    e, _ = engine(sim=SimConfig(wallets_usd=(100.0,), unknown_bin_array_new_frac=0.5))
+    m = meta()
+    e.set_bin_liquidity(m, T0, 0, [], {"lo": -1, "hi": 1, "present": [-1, 0, 1]})
+    assert e.new_bin_arrays(m, T0 + 10_000, 70) == (0.5, "assumed")
+
+
+def test_research_books_cover_every_variant_in_the_yaml():
+    import re
+    from pathlib import Path
+
+    from dlmm_paper.config import RESEARCH_NOT_MODELLED, RESEARCH_UNSUPPORTED, books_for, research_books
+    text = (Path(__file__).parent.parent / "strategies" / "research_variants.yaml").read_text()
+    ids = set(re.findall(r"^\s*- id: (\w+)", text, re.M))
+    assert ids
+    mapped = {b.name[3:] for b in research_books()}
+    assert mapped == set(RESEARCH_NOT_MODELLED)
+    assert mapped | set(RESEARCH_UNSUPPORTED) == ids
+    assert not mapped & set(RESEARCH_UNSUPPORTED)
+    assert len(books_for("all")) == len(default_books()) + len(mapped)
+
+
+def test_bin_step_gate():
+    e, led = engine(books=[BookConfig("b", gates=Gates(bin_steps=(80, 125)))])
+    warm(e, meta())
+    assert not e.books[0].open
+    assert any("bin_step" in r["reasons"] for r in led.rows("SELECT reasons FROM signals"))
+
+
+def test_history_bars_have_no_lookahead_and_normalise_price():
+    from dlmm_paper.history import history_bars
+    day = 86400
+    d0 = int(T0) // day * day
+    data = {
+        "daily_candles": [{"timestamp": d0, "open": 2.0, "high": 4.0, "low": 1.0, "close": 3.0, "volume": 10.0},
+                          {"timestamp": d0 + day, "open": 3.0, "high": 3.0, "low": 3.0, "close": 3.0, "volume": 9e4}],
+        "daily_fees": [{"timestamp": d0, "volume": 10.0, "fees": 1.0},
+                       {"timestamp": d0 + day, "volume": 9e4, "fees": 900.0}],
+        "active_days": [d0 + day],
+        "candles": [{"timestamp": d0 + day, "open": 3.0, "high": 3.0, "low": 3.0, "close": 3.0, "volume": 4e4},
+                    {"timestamp": d0 + day + 300, "open": 3.0, "high": 3.0, "low": 3.0, "close": 3.0, "volume": 5e4}],
+        "fees": {str(d0 + day): [4e4, 400.0], str(d0 + day + 300): [5e4, 500.0]},
+    }
+    m = meta(cum_fees_usd=1901.0, price=3.0)
+    out = history_bars(m, data, lambda ts: 100.0, 0.5, start=T0)   # pool older than the window
+    assert [b.dt for b, _ in out] == [day, 300, 300]          # quiet day as one bar, active day as 5m bars
+    assert [cum for _, cum in out] == [1001.0, 1401.0, 1901.0]  # 1000 earned before the window, then as it accrues
+    later = history_bars(m, dict(data, fees_after=600.0), lambda ts: 100.0, 0.5, start=T0)
+    assert later[0][1] == 401.0                               # fees earned after the cutoff are not history
+    born = history_bars(m, data, lambda ts: 100.0, 0.5, start=T0 - 9000)
+    assert [cum for _, cum in born] == [1.0, 401.0, 901.0]    # a pool created inside the window starts at zero
+    assert out[1][0].tvl_usd == pytest.approx(0.5 * (10.0 + 4e4))
+    assert out[1][0].fee_usd == 400.0
+    inv = history_bars(meta(cum_fees_usd=1901.0, price=1 / 3, sol_is_x=True), data, lambda ts: 100.0, 0.5, T0)
+    assert inv[0][0].o == pytest.approx(0.5) and inv[0][0].h == pytest.approx(1.0) and inv[0][0].l == 0.25

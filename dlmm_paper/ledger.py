@@ -41,6 +41,10 @@ class Ledger:
                 self.db.execute(f"ALTER TABLE positions ADD COLUMN {col}")
             except sqlite3.OperationalError:
                 pass  # already present
+        try:
+            self.db.execute("ALTER TABLE bin_snapshots ADD COLUMN arrays TEXT")
+        except sqlite3.OperationalError:
+            pass
         self.lock = threading.Lock()
 
     def _exec(self, sql: str, args=()):
@@ -79,9 +83,10 @@ class Ledger:
         self._exec("UPDATE books SET last_sol_usd=?, last_ts=? WHERE run=?", (sol_usd, ts, run))
 
     def bin_snapshot(self, ts, pool, snap):
-        self._exec("INSERT INTO bin_snapshots VALUES(?,?,?,?,?,?,?)",
+        self._exec("INSERT INTO bin_snapshots(ts, slot, pool, active_id, bin_step, n_bins, bins, arrays) "
+                   "VALUES(?,?,?,?,?,?,?,?)",
                    (ts, snap["slot"], pool, snap["active_id"], snap["bin_step"], len(snap["bins"]),
-                    pack_bins(snap["bins"])))
+                    pack_bins(snap["bins"]), json.dumps(snap.get("arrays"))))
 
     def sample(self, m, meta_json=None):
         """Record one market sample; pass meta_json the first time a pool is seen so recordings replay."""
