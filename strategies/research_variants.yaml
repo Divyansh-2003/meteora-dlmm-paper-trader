@@ -1,0 +1,207 @@
+# Strategy variants reconstructed from public Meteora DLMM LPs.
+# Sources, evidence grades and caveats: docs/research/meteora-lp-traders.md
+#
+# Conventions
+#   side: quote_only = one-sided SOL below active price; base_only = one-sided token above;
+#         two_sided = both tokens around active price.
+#   range_pct: [lower, upper] relative to active price at entry (e.g. [-0.74, 0] = 74% below).
+#         bins = ceil(ln(1+lower)/-ln(1+bin_step/1e4)); sim should derive bins from range.
+#   sweep: parameter grid for the backtester; first value = the source's stated default.
+#   evidence: A on-chain verifiable | B self-reported record with method | C method + anecdotes | D marketing.
+
+defaults:
+  quote: SOL
+  candle_tf: 15m
+  costs:
+    gas_sol_per_action: 0.005   # open/close/claim/swap each; sources quote 0.01-0.03 SOL per full cycle
+    position_rent_refundable: true
+    exit_swap_to_quote: true    # convert token leg back to SOL at close, pay pool fee + slippage
+  universe:
+    include_rugged_pools: true  # no survivorship filter
+
+variants:
+  - id: ep_spot_wide
+    name: Evil Panda wide one-sided Spot
+    source: ["EvilPanda Q&A #2 youtube zlVsEigOOnk", "Bootcamp #7 summary", "coins-to-avoid thread"]
+    evidence: C
+    screen:
+      min_mcap_usd: 250000
+      min_vol_24h_usd: 1000000
+      gmgn_total_fees_sol_min: 30
+      top10_pct_max: 30
+      dev_pct_max: 5
+      insiders_pct_max: 10
+      bundling_pct_max: 60
+      phishing_pct_max: 30
+      lp_burnt: true
+      exclude_tags: [no_socials, political, celebrity, animal_celebrity, dev_bags, vamp, cto]
+    pool: {bin_step: [80, 100, 125], prefer: highest_fee_tvl}
+    entry: {trigger: close_above_supertrend_or_new_ath, tf: 15m, supertrend: {atr: 10, mult: 3}}
+    position: {side: quote_only, shape: spot, range_pct: [-0.90, 0]}
+    sizing: {pct_of_stack: 0.167, min_concurrent_slots: 6, scale_rule: increase_after_all_win_day_else_hold}
+    session: {no_new_positions_after_local: "18:00"}
+    monitor: {interval: 15m, compound_fees: false}
+    exit:
+      any_of:
+        - all_of: [rsi2_close_gt_90, close_gt_bb_upper_20_2]
+        - all_of: [rsi2_close_gt_90, macd_hist_first_green]
+      stop: {manual_rug_cut: true}
+    reentry: new_ath_only
+    sweep:
+      range_lower: [-0.90, -0.86, -0.94, -0.74, -0.50]
+      shape: [spot, bid_ask, curve]
+
+  - id: ep_fib_pool_select
+    name: Evil Panda 2025 Supertrend-support pool selection
+    source: ["tendorian9 status 1950221325680988204"]
+    evidence: C
+    screen: {ref: ep_spot_wide}
+    pool:
+      # 69-bin position; pick smallest bin_step whose range bottom is below 15m Supertrend support
+      candidates: [{bin_step: 100, range: -0.497}, {bin_step: 125, range: -0.576},
+                   {bin_step: 200, range: -0.745}, {bin_step: 250, range: -0.818}]
+      fee_pct_new_coin: 10
+    entry: {trigger: close_above_supertrend, tf: 15m}
+    position: {side: quote_only, shape: spot, bins: 69}
+    exit: {ref: ep_spot_wide}
+
+  - id: lc_bidask_layered
+    name: Zogot Layer Cake
+    source: ["michaelzogot.xyz/posts/layer-cake-strategy", "youtube dnO2k5nGx1A", "layercake dashboard"]
+    evidence: B
+    screen:
+      uptrend: higher_highs_higher_lows
+      max_mcap_tier_note: "<1M MC = degen, one-sided only"
+      whale_pct_max: 50
+    pool: {bin_step: 100}
+    entry: {trigger: support_level_lookleft, range_anchor: middle_on_support}
+    position: {side: quote_only, shape: bid_ask, range_pct: [-0.74, 0]}
+    layers:
+      max_layers: 3
+      add_when_pct_into_prev_range: 0.5
+      size_multiplier: 2.0
+      width: same_as_prev
+      optional_gap_fill: {side: two_sided, shape: spot, at: lower_edge_of_upper_layer}
+    sizing: {pct_of_stack_per_position: 0.20}
+    monitor: {interval: 15m}
+    exit:
+      per_layer: close_top_layer_on_bounce_to_prior_support
+      kill_all: [vol_24h_falling, tvl_falling, mcap_falling]
+    sweep:
+      add_when_pct_into_prev_range: [0.5, 0.6]
+      size_multiplier: [2.0, 1.0]
+      max_layers: [2, 3, 1]
+      range_lower: [-0.74, -0.50]
+      gap_fill: [false, true]
+
+  - id: zogot_spot_bluechip
+    name: Zogot wide Spot on larger caps
+    source: ["michaelzogot.xyz/posts/meteora-spot-strategy"]
+    evidence: C
+    screen: {min_mcap_usd: 10000000, min_vol_to_liq: 2}
+    pool: {bin_step: 20}
+    position: {side: quote_only, shape: spot, range_pct: [-0.32, 0], anchor: range_mid_on_support}
+    exit: {stop: {breakout_beyond_range_no_return_hours: 6}}  # (inferred) source gives no numeric exit
+    sweep: {range_lower: [-0.32, -0.15, -0.50], side: [quote_only, two_sided]}
+
+  - id: yunus_heart_attack
+    name: Heart Attack scalp
+    source: ["threadnavigator 1974820609873096837", "satsmonkes posts"]
+    evidence: C
+    requires: swap_level_data
+    screen: {min_mcap_usd: 5000000, min_vol_5m_usd: 1000000}
+    pool: {bin_step: 100, base_fee_pct: 2}
+    position: {side: quote_only, shape: spot, range_pct: [-0.14, 0]}
+    exit: {take_profit_pct: 0.03, max_hold_min: 3}
+    sweep:
+      bins: [10, 15, 20, 5]
+      shape: [spot, curve]
+      take_profit_pct: [0.03, 0.02, 0.05]
+
+  - id: yunus_post_dump_spot
+    name: Classic post-first-dump Spot
+    source: ["threadnavigator 1974820609873096837"]
+    evidence: C
+    entry: {trigger: first_dump_then_retrace, dump_from_ath_pct_min: 0.30}  # threshold (inferred)
+    pool: {bin_step: 100}
+    position: {side: quote_only, shape: spot, range_pct: [-0.49, 0]}
+    exit: {take_profit_pct: 0.15, kill_all: [vol_24h_falling]}
+    sweep: {range_lower: [-0.49, -0.35], take_profit_pct: [0.10, 0.20, 0.30]}
+
+  - id: bidask_flip
+    name: Bid-Ask flip (yunus / Narko)
+    source: ["threadnavigator 1974820609873096837", "lparmy.com/narko", "meteora-dlmm-recap day-2"]
+    evidence: C
+    entry: {trigger: near_ath}
+    position: {side: quote_only, shape: bid_ask, range_pct: [-0.25, 0]}
+    flip:
+      when: quote_fully_converted
+      then: {side: base_only, shape: bid_ask, range_pct: [0, 0.25]}
+    exit: {close_when: base_fully_converted, stop_loss_pct: -0.30}  # stop (inferred)
+    sweep: {range_pct: [0.25, 0.20, 0.40], flip_shape: [bid_ask, spot]}
+
+  - id: dip_hunter
+    name: Smuff Dip Hunter
+    source: ["smuffalog pinned post", "AbaNickoEd follow-up"]
+    evidence: C
+    requires: swap_level_data
+    entry: {trigger: price_reaches_fib, fib_from: swing_low_to_ath, zone: [0.5, 0.618]}
+    position: {side: two_sided_or_quote, shape: spot, range: fib_zone}
+    exit: {on: relief_bounce_out_of_range_top, max_hold_min: 60}  # max_hold (inferred)
+    sweep: {zone: [[0.5, 0.618], [0.618, 0.786]], shape: [spot, bid_ask]}
+
+  - id: satsmonkes_fixed_tp
+    name: satsmonkes 69-bin Spot +5% TP
+    source: ["lparmy.com/satsmonkes"]
+    evidence: C
+    pool: {bin_step: 100}
+    position: {side: quote_only, shape: spot, bins: 69}
+    exit: {take_profit_pct: 0.05}
+    sweep: {take_profit_pct: [0.05, 0.03, 0.10]}
+
+  - id: sinag_curve
+    name: Sinagster one-sided Curve
+    source: ["sinag_crypto status 2127446317450600806"]
+    evidence: C
+    entry:
+      old_coin: {trend_tf: [1h, 4h], range_pct: [-0.10, 0]}  # widths (inferred)
+      new_coin: {trend_tf: [5m, 15m], range_pct: [-0.40, 0]}
+    position: {side: quote_only, shape: curve}
+    exit: {ref: satsmonkes_fixed_tp}
+
+  - id: anti_sawtooth
+    name: Meteora Anti-Sawtooth
+    source: ["MeteoraAG thread 2025-02-06", "meme-insider summary"]
+    evidence: D
+    position:
+      legs:
+        - {side: quote_only, shape: bid_ask, weight: 0.40, range_pct: [-0.37, 0]}
+        - {side: quote_only, shape: bid_ask, weight: 0.40, range_pct: [-0.60, -0.37]}
+        - {side: quote_only, shape: curve, weight: 0.20, range_pct: [-0.60, -0.37]}
+    exit: {ref: lc_bidask_layered}
+
+  - id: meridian_smart_wallet
+    name: Meridian smart-wallet follow (shadow defaults)
+    source: ["github yunus-0x/meridian user-config.example.json"]
+    evidence: C
+    requires: tracked_wallet_lp_events
+    entry: {trigger: n_wallets_add_quote_liquidity, min_wallets: 2, window_s: 120, min_add_sol: 0.1, max_price_move_pct: 0.05}
+    screen:
+      tvl_usd: [10000, 150000]
+      mcap_usd: [150000, 10000000]
+      min_holders: 500
+      min_organic_score: 60
+      bin_step: [80, 125]
+      min_fee_active_tvl_ratio: 0.05
+      min_token_fees_sol: 30
+      top10_pct_max: 60
+      bot_holders_pct_max: 30
+    position: {side: quote_only, shape: bid_ask, bins_below: [35, 69]}
+    sizing: {fixed_sol: 0.5, pct_of_balance: 0.35, max_positions: 3}
+    monitor: {interval: 10m}
+    exit:
+      take_profit_pct: 0.05
+      trailing: {arm_pct: 0.03, giveback_pct: 0.015}
+      stop_loss_pct: -0.50
+      out_of_range: {bins: 10, minutes: 30}
+      cooldown_h_after_3_oor: 12
