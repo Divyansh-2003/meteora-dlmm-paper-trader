@@ -128,8 +128,8 @@ def run_recording(sim: SimConfig, books: list[BookConfig], source: Ledger, ledge
         while si < len(snaps) and snaps[si]["ts"] <= bar.ts:   # only snapshots already taken at this bar
             r = snaps[si]
             si += 1
-            if r["pool"] in metas:
-                engine.set_bin_liquidity(metas[r["pool"]], r["ts"], r["active_id"], unpack_bins(r["bins"]))
+            if r["pool"] in last:   # value it with the pool as it was then, never with a later price
+                engine.set_bin_liquidity(last[r["pool"]], r["ts"], r["active_id"], unpack_bins(r["bins"]))
         last[m.address] = m
         engine.on_bar(m, bar, allow_entries=bar.dt <= sim.stale_after_s)
     engine.close_all(last, "end_of_data")
