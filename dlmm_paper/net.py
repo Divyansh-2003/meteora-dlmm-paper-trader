@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = {
-    "dlmm.datapi.meteora.ag": 0.25,      # seconds between calls (limit: 300/min)
+    "dlmm.datapi.meteora.ag": 0.3,       # seconds between calls (limit: 300/min)
     "api.geckoterminal.com": 2.2,        # free tier: ~30/min
     "lite-api.jup.ag": 1.1,              # quotes only
     "api.mainnet-beta.solana.com": 0.5,  # public RPC, account reads only

@@ -109,6 +109,25 @@ def ohlcv_5m(address: str, start: int, end: int) -> list[dict]:
     return _chunked_5m(address, "ohlcv", start, end)
 
 
+def daily_history(address: str, start: int, end: int) -> tuple[list[dict], list[dict]]:
+    """(daily candles, daily volume/fees) for up to 61 days."""
+    q = {"timeframe": "24h", "start_time": int(start), "end_time": int(end)}
+    return (get_json(f"{METEORA}/pools/{address}/ohlcv", q).get("data", []),
+            get_json(f"{METEORA}/pools/{address}/volume/history", q).get("data", []))
+
+
+def pools_created_since(ts: float, max_pages: int = 60) -> list[dict]:
+    """Every pool created after `ts`, newest first, whatever its state today."""
+    out = []
+    for page in range(1, max_pages + 1):
+        d = get_json(f"{METEORA}/pools", {"page": page, "page_size": 1000, "sort_by": "pool_created_at:desc"})
+        rows = d.get("data", [])
+        out += [p for p in rows if (p.get("created_at") or 0) / 1000 >= ts]
+        if not rows or (rows[-1].get("created_at") or 0) / 1000 < ts or page >= d.get("pages", 1):
+            break
+    return out
+
+
 def gecko_candles(pool: str, start: int, end: int, timeframe: str = "minute",
                   currency: str = "token") -> tuple[list[list[float]], bool]:
     """Ascending [ts, o, h, l, c, volume_usd] and whether SOL is the base token (prices need inverting)."""

@@ -38,10 +38,11 @@ class Trade:
     entry_vol_rate: float     # USD per second at entry
     min_price: float
     mark_net_sol: float = 0.0  # modelled net P&L if liquidated at the last bar, all costs included
+    rent_sol: float = 0.0      # non-refundable bin-array rent paid at entry
 
     def state(self) -> dict:
         return {"pos": self.pos.to_dict(), "opened_ts": self.opened_ts, "entry_vol_rate": self.entry_vol_rate,
-                "min_price": self.min_price, "mark_net_sol": self.mark_net_sol}
+                "min_price": self.min_price, "mark_net_sol": self.mark_net_sol, "rent_sol": self.rent_sol}
 
 
 @dataclass
@@ -68,6 +69,7 @@ class Engine:
         self.books = [Book(b, f"{b.name}@{w:g}", w) for b in books for w in sim.wallets_usd]
         self.sol_usd = 0.0
         self.bin_liq: dict[str, tuple] = {}   # pool -> (ts, active bin id, {bin id: SOL value}, measured bin ids)
+        self.bin_arrays: dict[str, tuple[float, int, dict]] = {}  # pool -> (ts, active bin id, arrays present)
         self.last_ts = 0.0
         self.exit_quoter = exit_quoter
         self.history: dict[str, deque] = {}
@@ -76,8 +78,9 @@ class Engine:
 
     # ------------------------------------------------------------------ measured liquidity
     def set_bin_liquidity(self, meta: PoolMeta, ts: float, active_id: int, bins: list[tuple],
-                          arrays_each_side: int = 1):
-        """Record an on-chain snapshot: what other LPs hold in each bin, valued in SOL.
+                          arrays: Optional[dict] = None):
+        """Record an on-chain snapshot: what other LPs hold in each bin, valued in SOL, and which
+        bin arrays around the price exist.
 
         Bins below the price hold SOL, bins above it hold tokens (valued at the current price): a position that
         has been converted to tokens competes with those when the price comes back up.
@@ -85,9 +88,23 @@ class Engine:
         sol, tok = (1, 2) if meta.sol_is_x else (2, 1)
         scale = meta.price / 10 ** meta.token_decimals
         liq = {b[0]: b[sol] / 1e9 + b[tok] * scale for b in bins if b[sol] or b[tok]}
-        centre = active_id // BINS_PER_ARRAY
-        measured = ((centre - arrays_each_side) * BINS_PER_ARRAY, (centre + arrays_each_side + 1) * BINS_PER_ARRAY - 1)
-        self.bin_liq[meta.address] = (ts, active_id, liq, measured)
+        centre = active_id // BINS_PER_ARRAY   # snapshots recorded before `arrays` existed cover one array each side
+        lo, hi = (arrays["lo"], arrays["hi"]) if arrays else (centre - 1, centre + 1)
+        self.bin_liq[meta.address] = (ts, active_id, liq, (lo * BINS_PER_ARRAY, (hi + 1) * BINS_PER_ARRAY - 1))
+        if arrays:
+            self.bin_arrays[meta.address] = (ts, active_id, arrays)
+
+    def new_bin_arrays(self, meta: PoolMeta, now: float, n_bins: int) -> tuple[float, str]:
+        """(bin arrays a position of n_bins below the price would have to create, how that is known)."""
+        snap = self.bin_arrays.get(meta.address)
+        step = 1 if meta.sol_is_x else -1
+        if snap and now - snap[0] <= self.sim.bin_snapshot_max_age_s:
+            _, active, arr = snap
+            needed = {(active + step * k) // BINS_PER_ARRAY for k in range(1, n_bins + 1)}
+            covered = {i for i in needed if arr["lo"] <= i <= arr["hi"]}
+            missing = len(covered - set(arr["present"]))
+            return missing + self.sim.unknown_bin_array_new_frac * len(needed - covered), "onchain"
+        return self.sim.unknown_bin_array_new_frac * (1 + (n_bins - 1) // BINS_PER_ARRAY), "assumed"
 
     def competitor(self, meta: PoolMeta, now: float, depth_now: float = 0.0):
         """(function k -> competing SOL in our bin k, source). k counts bins below the position's entry price;
@@ -137,6 +154,7 @@ class Engine:
         if f["history_s"] < g.min_history_s: r.append("history")
         if f["chg5m"] < -g.max_drop_5m_pct: r.append("free_fall")
         if g.require_freeze_disabled and not meta.freeze_disabled: r.append("freeze_authority")
+        if g.bin_steps and meta.bin_step_bps not in g.bin_steps: r.append("bin_step")
         if meta.is_blacklisted: r.append("blacklisted")
         return r
 
@@ -212,7 +230,7 @@ class Engine:
             return "max_hold"
         if held >= max(cfg.min_hold_s, cfg.fee_collapse_window_s):
             w = [b for b in self.history[t.pool] if b.ts > bar.ts - cfg.fee_collapse_window_s]
-            rate = sum(b.vol_usd for b in w) / cfg.fee_collapse_window_s
+            rate = sum(b.vol_usd for b in w) / max(cfg.fee_collapse_window_s, sum(b.dt for b in w))
             if rate < cfg.fee_collapse_ratio * t.entry_vol_rate:
                 return "fee_velocity_collapse"
         return None
@@ -227,7 +245,7 @@ class Engine:
         caps = {
             "wallet_fraction": cfg.size_frac * equity,
             "total_exposure": cfg.max_exposure_frac * equity - (equity - book.free_sol),
-            "free_balance": book.free_sol - 4 * sim.tx_fee_sol,
+            "free_balance": book.free_sol - 4 * (sim.tx_fee_sol + sim.priority_fee_sol) - f.get("rent_sol", 0.0),
             f"bin_liquidity[{source}]": cfg.max_bin_share * sum(comp(k) for k in range(1, n + 1)),
             "recent_volume": cfg.max_vol5m_frac * f["vol5m_usd"] / sol_usd,
             "exit_slippage": cfg.max_exit_impact * tvl_sol / max(sim.exit_impact_coeff, 1e-9),
@@ -259,8 +277,12 @@ class Engine:
                 rng = cfg.range_pct
             if bins_for_range(rng, meta.bin_step_bps) > cfg.max_bins:
                 reasons = reasons + ["too_many_bins"]
-            size, cap = self.size_for(book, meta, f, rng)
-            feats.update(range_pct=rng, size_sol=size, size_cap=cap)
+            n_bins = bins_for_range(rng, meta.bin_step_bps)
+            new_arrays, rent_source = self.new_bin_arrays(meta, now, n_bins)
+            rent = new_arrays * self.sim.bin_array_rent_sol
+            size, cap = self.size_for(book, meta, {**f, "rent_sol": rent}, rng)
+            feats.update(range_pct=rng, size_sol=size, size_cap=cap, new_bin_arrays=new_arrays,
+                         rent_sol=rent, rent_source=rent_source)
             if not reasons and size * bar.sol_usd < cfg.min_size_usd:
                 reasons = [f"size_below_min:{cap}"]
             if reasons:
@@ -268,11 +290,11 @@ class Engine:
                 self.ledger.signal(self.run, now, pool, meta.name, book.name, False, reasons, feats)
                 continue
             pos = Position(bar.c, meta.bin_step_bps, rng, cfg.shape, size)
-            t = Trade(0, pool, meta.name, pos, now, f["vol5m_usd"] / 300, bar.c)
+            t = Trade(0, pool, meta.name, pos, now, f["vol5m_usd"] / 300, bar.c, rent_sol=rent)
             t.pid = self.ledger.open_position(self.run, book.name, pool, meta.name, now, pos, t.state(),
                                               bar.sol_usd, cap)
             book.open[pool] = t
-            book.free_sol -= size
+            book.free_sol -= size + rent
             self.stats["accepted"] += 1
             self.ledger.signal(self.run, now, pool, meta.name, book.name, True, [], feats)
             self.log(f"OPEN  {book.name:<25} {meta.name:<16} {size:.4f} SOL (cap: {cap}) {cfg.shape} -{rng:.0%} "
@@ -298,7 +320,7 @@ class Engine:
         inv_pnl = sol_inv + tok_inv * price - pos.size_sol
         swap_cost = mid - proceeds
         n_tx = 2 * pos.n_position_accounts + pos.n_resize_txs + (1 if tokens > 0 else 0)
-        tx_cost = n_tx * sim.tx_fee_sol + sim.bin_array_rent_sol
+        tx_cost = n_tx * (sim.tx_fee_sol + sim.priority_fee_sol) + t.rent_sol
         return {"fees": fees, "inv_pnl": inv_pnl, "swap_cost": swap_cost, "tx_cost": tx_cost, "source": source,
                 "net": fees + inv_pnl - swap_cost - tx_cost}
 
@@ -311,7 +333,7 @@ class Engine:
             min_price=t.min_price, sol_usd_close=self.sol_usd)
         self.ledger.update_state(t.pid, t.state())
         del book.open[t.pool]
-        book.free_sol += t.pos.size_sol + net
+        book.free_sol += t.pos.size_sol + t.rent_sol + net   # rent left the wallet at entry and is inside `net`
         book.last_exit[t.pool] = ts
         self._record_result(book, ts, net)
         self.log(f"CLOSE {book.name:<25} {t.name:<16} {reason:<21} held {ts - t.opened_ts:>5.0f}s "
@@ -355,6 +377,6 @@ class Engine:
                 st = json.loads(r["state"])
                 book.open[r["pool"]] = Trade(r["id"], r["pool"], r["name"], Position.from_dict(st["pos"]),
                                              st["opened_ts"], st["entry_vol_rate"], st["min_price"],
-                                             st.get("mark_net_sol", 0.0))
-                book.free_sol -= r["size_sol"]
+                                             st.get("mark_net_sol", 0.0), st.get("rent_sol", 0.0))
+                book.free_sol -= r["size_sol"] + st.get("rent_sol", 0.0)
 
