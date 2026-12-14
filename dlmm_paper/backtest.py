@@ -26,7 +26,7 @@ def pick_universe(n: int, min_tvl_usd: float, sort_by: str = "volume_24h:desc") 
 
 def sol_usd_series(start: int, end: int) -> Callable[[float], float]:
     rows, _ = sources.gecko_candles(sources.SOL_USDC_POOL, start - 7200, end, "hour", "usd")
-    ts, px = [r[0] for r in rows], [r[4] for r in rows]
+    ts, px = [r[0] for r in rows], [r[1] for r in rows]   # the hour's open: its close is not known inside the hour
 
     def at(t: float) -> float:
         i = bisect.bisect_right(ts, t) - 1
