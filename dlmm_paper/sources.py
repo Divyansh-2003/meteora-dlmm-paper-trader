@@ -86,11 +86,16 @@ def get_pool(address: str) -> dict:
 
 
 def _chunked_5m(address: str, what: str, start: int, end: int) -> list[dict]:
-    out: dict[int, dict] = {}   # by bucket: adjacent chunks both return the bucket on their boundary
+    """5m buckets starting in [start, end).
+
+    Meteora zeroes the volume and fees of the bucket that contains `end_time`, so each chunk asks one bucket past
+    its end and drops it; the next chunk returns that bucket complete.
+    """
+    out: dict[int, dict] = {}
     for s in range(int(start), int(end), CHUNK_5M_S):
-        d = get_json(f"{METEORA}/pools/{address}/{what}",
-                     {"timeframe": "5m", "start_time": s, "end_time": min(int(end), s + CHUNK_5M_S) - 1})
-        out.update((int(b["timestamp"]), b) for b in d.get("data", []))
+        e = min(int(end), s + CHUNK_5M_S)
+        d = get_json(f"{METEORA}/pools/{address}/{what}", {"timeframe": "5m", "start_time": s, "end_time": e})
+        out.update((int(b["timestamp"]), b) for b in d.get("data", []) if int(b["timestamp"]) < e)
     return [out[k] for k in sorted(out)]
 
 
