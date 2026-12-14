@@ -278,3 +278,14 @@ def test_history_only_bars_do_not_touch_restored_positions():
     e.on_bar(m, Bar(opened - 300, 300, 1e-6, 1e-6, 1e-8, 1e-8, 9e5, 100.0, 20_000, 1_000_000), history_only=True)
     assert e.books[0].open and t.pos.fee_sol + t.pos.fee_token == fees
     assert not led.rows("SELECT 1 FROM positions WHERE closed_ts IS NOT NULL")
+
+
+def test_volume_from_a_sampling_gap_is_not_counted_as_recent():
+    e, _ = engine()
+    m = meta()
+    e.on_bar(m, Bar(T0, 60, 1e-6, 1e-6, 1e-6, 1e-6, 0.0, 100.0, 20_000, 1_000_000), allow_entries=False)
+    # the pool reappears after an hour; the cumulative delta covers the whole gap
+    e.on_bar(m, Bar(T0 + 3600, 3600, 1e-6, 1e-6, 1e-6, 1e-6, 120_000.0, 100.0, 20_000, 1_000_000),
+             allow_entries=False)
+    assert e.features(m.address, T0 + 3600)["vol5m_usd"] == pytest.approx(10_000.0)
+    assert e.features(m.address, T0 + 3615)["vol5m_usd"] == pytest.approx(120_000.0 * 285 / 3600)

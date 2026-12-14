@@ -96,8 +96,9 @@ class Engine:
     def features(self, pool: str, now: float) -> dict:
         bars = self.history.get(pool, ())
         last = bars[-1]
-        w5 = [b for b in bars if b.ts > now - 300]
-        vol5 = sum(b.vol_usd for b in w5)
+        # A bar longer than the window (a sampling gap) only counts for the part of it inside the last 5 minutes.
+        vol5 = sum(b.vol_usd * min(1.0, (b.ts - (now - 300)) / b.dt if b.dt > 0 else 1.0)
+                   for b in bars if b.ts > now - 300)
         ref = next((b.c for b in reversed(bars) if b.ts <= now - 300), bars[0].o)
         return {"ts": now, "price": last.c, "vol5m_usd": vol5, "tvl_usd": last.tvl_usd,
                 "vol5m_tvl": vol5 / last.tvl_usd if last.tvl_usd > 0 else 0.0,
