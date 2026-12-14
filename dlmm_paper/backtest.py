@@ -130,8 +130,8 @@ def run_recording(sim: SimConfig, books: list[BookConfig], source: Ledger, ledge
             pending[snaps[si]["pool"]] = snaps[si]
             si += 1
         r = pending.pop(m.address, None)
-        if r:   # valued with the pool as of this bar, never with a later price
-            engine.set_bin_liquidity(m, r["ts"], r["active_id"], unpack_bins(r["bins"]))
+        if r:   # taken during this bar: valued at the bar's opening price, the last one seen before it
+            engine.set_bin_liquidity(replace(m, price=bar.o), r["ts"], r["active_id"], unpack_bins(r["bins"]))
         last[m.address] = m
         engine.on_bar(m, bar, allow_entries=bar.dt <= sim.stale_after_s)
     engine.close_all(last, "end_of_data")
