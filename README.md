@@ -18,7 +18,7 @@ python3 -m dlmm_paper --db paper.sqlite report --run tonight       # summary of 
 python3 -m dlmm_paper --db out.sqlite replay --from-db paper.sqlite  # re-run strategies over recorded samples
 python3 -m dlmm_paper --db bt.sqlite backtest --universe 20 --hours 24  # replay public 1-minute candles
 python3 -m dlmm_paper config > my.json                             # dump defaults; edit; pass with --config my.json
-pytest -q
+python3 -m pytest -q
 ```
 
 Create a file named `PAUSE` in the working directory to stop new entries (open positions are still managed);
