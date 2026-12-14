@@ -11,6 +11,7 @@ GECKO = "https://api.geckoterminal.com/api/v2/networks/solana"
 JUP_QUOTE = "https://lite-api.jup.ag/swap/v1/quote"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 SOL_USDC_POOL = "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6"
+CHUNK_5M_S = 8 * 3600   # the Data API rejects 5m ranges longer than this
 
 
 @dataclass
@@ -84,25 +85,23 @@ def get_pool(address: str) -> dict:
     return get_json(f"{METEORA}/pools/{address}")
 
 
-def fee_history_5m(address: str, start: int, end: int) -> dict[int, tuple[float, float]]:
-    """{bucket_ts: (volume_usd, fees_usd)} from Meteora's own accounting (includes dynamic fees)."""
-    out: dict[int, tuple[float, float]] = {}
-    step = 12 * 3600
-    for s in range(int(start), int(end), step):
-        try:
-            d = get_json(f"{METEORA}/pools/{address}/volume/history",
-                         {"timeframe": "5m", "start_time": s, "end_time": min(int(end), s + step)})
-        except FetchError:
-            continue
-        for b in d.get("data", []):
-            out[int(b["timestamp"])] = (float(b["volume"]), float(b["fees"]))
+def _chunked_5m(address: str, what: str, start: int, end: int) -> list[dict]:
+    out = []
+    for s in range(int(start), int(end), CHUNK_5M_S):
+        d = get_json(f"{METEORA}/pools/{address}/{what}",
+                     {"timeframe": "5m", "start_time": s, "end_time": min(int(end), s + CHUNK_5M_S) - 1})
+        out += d.get("data", [])
     return out
 
 
+def fee_history_5m(address: str, start: int, end: int) -> dict[int, tuple[float, float]]:
+    """{bucket_ts: (volume_usd, fees_usd)} from Meteora's own accounting (includes dynamic fees)."""
+    return {int(b["timestamp"]): (float(b["volume"]), float(b["fees"]))
+            for b in _chunked_5m(address, "volume/history", start, end)}
+
+
 def ohlcv_5m(address: str, start: int, end: int) -> list[dict]:
-    d = get_json(f"{METEORA}/pools/{address}/ohlcv",
-                 {"timeframe": "5m", "start_time": int(start), "end_time": int(end)})
-    return d.get("data", [])
+    return _chunked_5m(address, "ohlcv", start, end)
 
 
 def gecko_candles(pool: str, start: int, end: int, timeframe: str = "minute",
