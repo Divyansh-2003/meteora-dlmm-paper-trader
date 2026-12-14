@@ -392,10 +392,14 @@ def test_history_bars_have_no_lookahead_and_normalise_price():
         "fees": {str(d0 + day): [4e4, 400.0], str(d0 + day + 300): [5e4, 500.0]},
     }
     m = meta(cum_fees_usd=1901.0, price=3.0)
-    out = history_bars(m, data, lambda ts: 100.0, 0.5)
+    out = history_bars(m, data, lambda ts: 100.0, 0.5, start=T0)   # pool older than the window
     assert [b.dt for b, _ in out] == [day, 300, 300]          # quiet day as one bar, active day as 5m bars
     assert [cum for _, cum in out] == [1001.0, 1401.0, 1901.0]  # 1000 earned before the window, then as it accrues
+    later = history_bars(m, dict(data, fees_after=600.0), lambda ts: 100.0, 0.5, start=T0)
+    assert later[0][1] == 401.0                               # fees earned after the cutoff are not history
+    born = history_bars(m, data, lambda ts: 100.0, 0.5, start=T0 - 9000)
+    assert [cum for _, cum in born] == [1.0, 401.0, 901.0]    # a pool created inside the window starts at zero
     assert out[1][0].tvl_usd == pytest.approx(0.5 * (10.0 + 4e4))
     assert out[1][0].fee_usd == 400.0
-    inv = history_bars(meta(cum_fees_usd=1901.0, price=1 / 3, sol_is_x=True), data, lambda ts: 100.0, 0.5)
+    inv = history_bars(meta(cum_fees_usd=1901.0, price=1 / 3, sol_is_x=True), data, lambda ts: 100.0, 0.5, T0)
     assert inv[0][0].o == pytest.approx(0.5) and inv[0][0].h == pytest.approx(1.0) and inv[0][0].l == 0.25

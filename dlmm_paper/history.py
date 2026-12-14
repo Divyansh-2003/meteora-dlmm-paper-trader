@@ -49,13 +49,19 @@ def load_pool(meta: PoolMeta, start: int, end: int, min_day_volume_usd: float, c
         return json.load(open(path))
     lo = max(start, int(meta.created_at) // DAY * DAY)
     d_candles, d_fees = sources.daily_history(meta.address, lo, end)
+    # The API also returns the day that starts at `end`: that is after the cutoff.
+    d_candles = [r for r in d_candles if int(r["timestamp"]) < end]
+    d_fees = [r for r in d_fees if int(r["timestamp"]) < end]
     active = sorted(int(r["timestamp"]) // DAY * DAY for r in d_fees if float(r["volume"]) >= min_day_volume_usd)
     candles, fees = [], {}
     for day in active:
         a, b = max(day, lo), min(day + DAY, end)
         candles += sources.ohlcv_5m(meta.address, a, b)
         fees.update({str(k): v for k, v in sources.fee_history_5m(meta.address, a, b).items()})
-    data = {"daily_candles": d_candles, "daily_fees": d_fees, "active_days": active, "candles": candles, "fees": fees}
+    # A pool older than the window starts with its lifetime fees minus those earned since: also those after the cutoff.
+    fees_after = (sum(f for _, f in sources.fee_history_5m(meta.address, end, int(time.time())).values())
+                  if meta.created_at < start else 0.0)
+    data = {"fees_after": fees_after, "daily_candles": d_candles, "daily_fees": d_fees, "active_days": active, "candles": candles, "fees": fees}
     if path:
         os.makedirs(cache_dir, exist_ok=True)
         with open(path + ".tmp", "w") as f:
@@ -65,7 +71,7 @@ def load_pool(meta: PoolMeta, start: int, end: int, min_day_volume_usd: float, c
 
 
 def history_bars(meta: PoolMeta, data: dict, sol_usd: Callable[[float], float],
-                 tvl_per_vol24h: float) -> list[tuple[Bar, float]]:
+                 tvl_per_vol24h: float, start: float = 0) -> list[tuple[Bar, float]]:
     """[(bar, cumulative pool fees in USD known at that bar)], oldest first.
 
     Active days give 5m bars; other days give one daily bar so a position is never marked across a silent crash.
@@ -85,8 +91,10 @@ def history_bars(meta: PoolMeta, data: dict, sol_usd: Callable[[float], float],
     rows += [(int(r["timestamp"]), DAY, r) for r in data["daily_candles"]
              if int(r["timestamp"]) // DAY * DAY not in active]
     rows.sort(key=lambda x: x[0] + x[1])
-    # Fees the pool earned before our window: today's lifetime total minus everything inside the window.
-    cum = max(0.0, meta.cum_fees_usd - sum(f for _, f in day_fee.values()))
+    # Fees earned before the window: none for a pool created inside it, else today's lifetime total minus
+    # everything earned since the window started (inside it and after its cutoff).
+    cum = 0.0 if meta.created_at >= start else max(
+        0.0, meta.cum_fees_usd - sum(f for _, f in day_fee.values()) - data.get("fees_after", 0.0))
     sol_now = meta.sol_usd or 1.0
     win: deque = deque()
     vol24 = 0.0
@@ -114,7 +122,7 @@ def history_bars(meta: PoolMeta, data: dict, sol_usd: Callable[[float], float],
 
 def run_history(sim: SimConfig, books: list[BookConfig], ledger: Ledger, run: str, *, days: float = 60,
                 min_cum_fees_usd: float = 1500, min_day_volume_usd: float = 20_000, min_bin_step: float = 20,
-                extra_active: int = 300, max_pools: Optional[int] = None, cache_dir: Optional[str] = ".history_cache",
+                extra_active: int = 40, max_pools: Optional[int] = None, cache_dir: Optional[str] = ".history_cache",
                 workers: int = 4, end: Optional[int] = None, log: Callable[[str], None] = print,
                 verbose: bool = False) -> Engine:
     end = int(end or time.time()) // DAY * DAY
@@ -134,7 +142,7 @@ def run_history(sim: SimConfig, books: list[BookConfig], ledger: Ledger, run: st
         done[0] += 1
         if done[0] % 25 == 0:
             log(f"  loaded {done[0]}/{len(metas)} pools")
-        return meta, history_bars(meta, data, sol_usd, sim.hist_tvl_per_vol24h)
+        return meta, history_bars(meta, data, sol_usd, sim.hist_tvl_per_vol24h, start)
 
     with ThreadPoolExecutor(workers) as ex:
         loaded = list(ex.map(load, metas))

@@ -53,6 +53,8 @@ def main(argv=None) -> int:
     h.add_argument("--max-pools", type=int)
     h.add_argument("--min-cum-fees", type=float, default=1500, help="pool lifetime fees in USD")
     h.add_argument("--min-day-volume", type=float, default=20_000, help="load 5m data for days above this")
+    h.add_argument("--extra-active", type=int, default=40,
+                   help="also replay this many of today's most active older pools (each costs ~360 API calls)")
     h.add_argument("--cache", default=".history_cache")
     h.add_argument("--workers", type=int, default=4)
     h.add_argument("--run")
@@ -92,8 +94,10 @@ def main(argv=None) -> int:
     elif args.cmd == "history":
         from .history import run_history
         run = args.run or f"history-{int(time.time())}"
+        if ledger.rows("SELECT 1 FROM books WHERE run=? LIMIT 1", (run,)):
+            ap.error(f"run {run!r} already has results in {args.db}; pick another --run name")
         run_history(sim, books, ledger, run, days=args.days, max_pools=args.max_pools,
-                    min_cum_fees_usd=args.min_cum_fees, min_day_volume_usd=args.min_day_volume,
+                    min_cum_fees_usd=args.min_cum_fees, min_day_volume_usd=args.min_day_volume, extra_active=args.extra_active,
                     cache_dir=args.cache, workers=args.workers, verbose=args.verbose)
     elif args.cmd == "replay":
         from .backtest import run_recording
