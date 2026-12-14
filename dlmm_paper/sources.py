@@ -86,12 +86,12 @@ def get_pool(address: str) -> dict:
 
 
 def _chunked_5m(address: str, what: str, start: int, end: int) -> list[dict]:
-    out = []
+    out: dict[int, dict] = {}   # by bucket: adjacent chunks both return the bucket on their boundary
     for s in range(int(start), int(end), CHUNK_5M_S):
         d = get_json(f"{METEORA}/pools/{address}/{what}",
                      {"timeframe": "5m", "start_time": s, "end_time": min(int(end), s + CHUNK_5M_S) - 1})
-        out += d.get("data", [])
-    return out
+        out.update((int(b["timestamp"]), b) for b in d.get("data", []))
+    return [out[k] for k in sorted(out)]
 
 
 def fee_history_5m(address: str, start: int, end: int) -> dict[int, tuple[float, float]]:
