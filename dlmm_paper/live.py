@@ -112,7 +112,7 @@ def run_live(sim: SimConfig, books: list[BookConfig], ledger: Ledger, run: str =
             if before is None:
                 if m.address not in engine.history:
                     for b in bootstrap_bars(m, now, engine.max_lookback):
-                        engine.on_bar(m, b, allow_entries=False)
+                        engine.on_bar(m, b, history_only=True)
                 continue
             bar = bar_between(before, m)
             engine.on_bar(m, bar, allow_entries=not halt and bar.dt <= sim.stale_after_s)

@@ -266,3 +266,15 @@ def test_config_round_trip_and_unknown_keys(tmp_path):
     p.write_text(json.dumps({"sim": {"sign_transactions": True}}))
     with pytest.raises(ValueError):
         load_config(str(p))
+
+
+def test_history_only_bars_do_not_touch_restored_positions():
+    e, led = engine()
+    m = meta()
+    warm(e, m)
+    t = next(iter(e.books[0].open.values()))
+    fees, opened = t.pos.fee_sol + t.pos.fee_token, t.opened_ts
+    # warm-up candles replayed after a restart: older than the position, with a crash that would stop it out
+    e.on_bar(m, Bar(opened - 300, 300, 1e-6, 1e-6, 1e-8, 1e-8, 9e5, 100.0, 20_000, 1_000_000), history_only=True)
+    assert e.books[0].open and t.pos.fee_sol + t.pos.fee_token == fees
+    assert not led.rows("SELECT 1 FROM positions WHERE closed_ts IS NOT NULL")

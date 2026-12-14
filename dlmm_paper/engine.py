@@ -135,9 +135,13 @@ class Engine:
         return r
 
     # ------------------------------------------------------------------ bar processing
-    def on_bar(self, meta: PoolMeta, bar: Bar, allow_entries: bool = True):
+    def on_bar(self, meta: PoolMeta, bar: Bar, allow_entries: bool = True, history_only: bool = False):
+        """`history_only` seeds price/volume history without touching positions (bars that predate this process)."""
         self.stats["bars"] += 1
         pool = meta.address
+        if history_only:
+            self.history.setdefault(pool, deque()).append(bar)
+            return
         self.last_ts = max(self.last_ts, bar.ts)
         if bar.sol_usd > 0:
             self.sol_usd = bar.sol_usd
