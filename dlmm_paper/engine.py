@@ -8,6 +8,7 @@ from typing import Callable, Optional
 
 from .config import BookConfig, SimConfig
 from .ledger import Ledger
+from .onchain import BINS_PER_ARRAY
 from .position import Position, bins_for_range, candle_path, segment_volumes
 from .sources import PoolMeta
 
@@ -66,7 +67,7 @@ class Engine:
         self.sim, self.ledger, self.run, self.log = sim, ledger, run, log
         self.books = [Book(b, f"{b.name}@{w:g}", w) for b in books for w in sim.wallets_usd]
         self.sol_usd = 0.0
-        self.bin_liq: dict[str, tuple[float, int, dict]] = {}   # pool -> (ts, active bin id, {bin id: SOL})
+        self.bin_liq: dict[str, tuple] = {}   # pool -> (ts, active bin id, {bin id: SOL value}, measured bin ids)
         self.last_ts = 0.0
         self.exit_quoter = exit_quoter
         self.history: dict[str, deque] = {}
@@ -74,22 +75,35 @@ class Engine:
         self.stats = {"bars": 0, "triggers": 0, "accepted": 0, "rejected": 0}
 
     # ------------------------------------------------------------------ measured liquidity
-    def set_bin_liquidity(self, meta: PoolMeta, ts: float, active_id: int, bins: list[tuple]):
-        """Record an on-chain snapshot: SOL resting in each bin (the side our SOL-sided position competes with)."""
-        col = 1 if meta.sol_is_x else 2
-        self.bin_liq[meta.address] = (ts, active_id, {b[0]: b[col] / 1e9 for b in bins if b[col]})
+    def set_bin_liquidity(self, meta: PoolMeta, ts: float, active_id: int, bins: list[tuple],
+                          arrays_each_side: int = 1):
+        """Record an on-chain snapshot: what other LPs hold in each bin, valued in SOL.
+
+        Bins below the price hold SOL, bins above it hold tokens (valued at the current price): a position that
+        has been converted to tokens competes with those when the price comes back up.
+        """
+        sol, tok = (1, 2) if meta.sol_is_x else (2, 1)
+        scale = meta.price / 10 ** meta.token_decimals
+        liq = {b[0]: b[sol] / 1e9 + b[tok] * scale for b in bins if b[sol] or b[tok]}
+        centre = active_id // BINS_PER_ARRAY
+        measured = ((centre - arrays_each_side) * BINS_PER_ARRAY, (centre + arrays_each_side + 1) * BINS_PER_ARRAY - 1)
+        self.bin_liq[meta.address] = (ts, active_id, liq, measured)
 
     def competitor(self, meta: PoolMeta, now: float, depth_now: float = 0.0):
         """(function k -> competing SOL in our bin k, source). k counts bins below the position's entry price;
         `depth_now` is how many bins the price currently sits below that entry."""
-        snap = self.bin_liq.get(meta.address)
-        if snap and now - snap[0] <= self.sim.bin_snapshot_max_age_s and self.sol_usd > 0:
-            _, active, liq = snap
-            step = 1 if meta.sol_is_x else -1   # token price falls -> bin id rises when SOL is token X
-            shift = round(depth_now)
-            return (lambda k: liq.get(active + step * (k - shift), 0.0)), "onchain_bins"
         tvl_sol = meta.tvl_usd / meta.sol_usd if meta.sol_usd > 0 else 0.0
         flat = tvl_sol * self.sim.quote_side_tvl_frac / bins_for_range(self.sim.competitor_depth_pct, meta.bin_step_bps)
+        snap = self.bin_liq.get(meta.address)
+        if snap and now - snap[0] <= self.sim.bin_snapshot_max_age_s and self.sol_usd > 0:
+            _, active, liq, (lo, hi) = snap
+            step = 1 if meta.sol_is_x else -1   # token price falls -> bin id rises when SOL is token X
+            shift = round(depth_now)
+
+            def measured(k):
+                i = active + step * (k - shift)
+                return liq.get(i, 0.0) if lo <= i <= hi else flat   # outside the snapshot: unknown, not empty
+            return measured, "onchain_bins"
         return (lambda k: flat), "tvl_model"
 
     # ------------------------------------------------------------------ features

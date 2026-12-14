@@ -289,3 +289,17 @@ def test_volume_from_a_sampling_gap_is_not_counted_as_recent():
              allow_entries=False)
     assert e.features(m.address, T0 + 3600)["vol5m_usd"] == pytest.approx(10_000.0)
     assert e.features(m.address, T0 + 3615)["vol5m_usd"] == pytest.approx(120_000.0 * 285 / 3600)
+
+
+def test_token_only_bins_and_unmeasured_bins_still_compete():
+    e, _ = engine()
+    e.sol_usd = 100.0
+    m = meta()   # SOL is token Y (column 2), token has 6 decimals at 1e-6 SOL
+    e.set_bin_liquidity(m, T0, 0, [(-1, 0, 5 * 10**9), (-2, 3 * 10**12, 0)])
+    comp, source = e.competitor(m, T0 + 1)
+    assert source == "onchain_bins"
+    assert comp(1) == pytest.approx(5.0)
+    assert comp(2) == pytest.approx(3.0)     # 3e6 tokens at 1e-6 SOL
+    assert comp(3) == 0.0                     # measured and empty
+    flat, _ = Engine(SimConfig(wallets_usd=(100.0,)), [BookConfig("b")], Ledger(), "t").competitor(m, T0 + 1)
+    assert comp(500) == flat(500) > 0         # beyond the fetched bin arrays: modelled, not zero
