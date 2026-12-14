@@ -124,12 +124,14 @@ def run_recording(sim: SimConfig, books: list[BookConfig], source: Ledger, ledge
     last: dict[str, PoolMeta] = {}
     snaps = source.rows("SELECT ts, pool, active_id, bins FROM bin_snapshots ORDER BY ts")
     si = 0
+    pending: dict[str, dict] = {}   # pool -> its latest snapshot not yet handed to the engine
     for m, bar in events:
         while si < len(snaps) and snaps[si]["ts"] <= bar.ts:   # only snapshots already taken at this bar
-            r = snaps[si]
+            pending[snaps[si]["pool"]] = snaps[si]
             si += 1
-            if r["pool"] in last:   # value it with the pool as it was then, never with a later price
-                engine.set_bin_liquidity(last[r["pool"]], r["ts"], r["active_id"], unpack_bins(r["bins"]))
+        r = pending.pop(m.address, None)
+        if r:   # valued with the pool as of this bar, never with a later price
+            engine.set_bin_liquidity(m, r["ts"], r["active_id"], unpack_bins(r["bins"]))
         last[m.address] = m
         engine.on_bar(m, bar, allow_entries=bar.dt <= sim.stale_after_s)
     engine.close_all(last, "end_of_data")
