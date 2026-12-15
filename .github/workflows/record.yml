@@ -86,13 +86,15 @@ jobs:
         id: record
         run: |
           nohup sh -c 'python -m dlmm_paper --books "$BOOKS" --db segment.sqlite live --run "$RUN_NAME" --poll 15 \
-            --minutes "$MINUTES" --json summary.json --csv segment > record.log 2>&1; echo $? > record.exit' \
-            > /dev/null 2>&1 &
+            --minutes "$MINUTES" --json summary.json --csv segment > record.log 2>&1 & echo $! > record.pid
+            wait $!; echo $? > record.exit' > /dev/null 2>&1 &
       - name: Checkpoint 1
         id: cp1
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp1.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -101,9 +103,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 2
         id: cp2
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp2.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -112,9 +116,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 3
         id: cp3
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp3.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -123,9 +129,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 4
         id: cp4
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp4.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -134,9 +142,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 5
         id: cp5
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp5.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -145,9 +155,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 6
         id: cp6
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp6.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -156,9 +168,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 7
         id: cp7
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp7.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -167,9 +181,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 8
         id: cp8
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp8.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -178,9 +194,11 @@ jobs:
           compression-level: 0
       - name: Checkpoint 9
         id: cp9
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp9.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
@@ -189,20 +207,27 @@ jobs:
           compression-level: 0
       - name: Checkpoint 10
         id: cp10
+        continue-on-error: true
         run: .github/checkpoint.sh
       - uses: actions/upload-artifact@v4
         if: steps.cp10.outputs.made == 'true'
+        continue-on-error: true
         with:
           name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
           path: checkpoint.sqlite.gz
           retention-days: 7
           overwrite: true
           compression-level: 0
+      # Runs even if a step above failed or the run was cancelled, so Pack never reads a ledger still being written.
       - name: Wait for the recorder to finish
+        if: always() && steps.record.conclusion == 'success'
+        env:
+          CANCELLED: ${{ cancelled() }}
         run: |
+          if [ "$CANCELLED" = true ]; then kill "$(cat record.pid)" || true; fi
           while [ ! -f record.exit ]; do sleep 5; done
           tail -n +"$(( $(cat record.shown 2>/dev/null || echo 0) + 1 ))" record.log
-          exit "$(cat record.exit)"
+          [ "$CANCELLED" = true ] || exit "$(cat record.exit)"
       - name: Pack
         id: pack
         if: always() && steps.record.conclusion != 'skipped'
