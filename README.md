@@ -37,7 +37,10 @@ no wallet. Start it once from the Actions tab ("record", Run workflow); stop it 
   and each segment's `positions` table holds every position so far. Signals, samples and bin snapshots are per segment.
 - A run starts its successor when it ends; an hourly schedule restarts the chain if a run dies.
 - At each handover about a minute is not sampled. Open positions carry over and are still managed.
-- A run that is killed before it uploads loses that segment, and the next one resumes from the state before it.
+- Every 30 minutes a run also uploads the ledger written so far as `checkpoint-<run id>-<attempt>` (kept 7 days,
+  each upload replacing the last), so a running segment can be inspected and its log lines show up step by step.
+- A run that is killed before it finishes leaves only its last checkpoint, and the next run resumes balances and
+  positions from the state before that run, not from the checkpoint.
 - Continuous recording uses about 43,000 runner minutes a month: free on a public repository, far over the
   free allowance on a private one.
 
