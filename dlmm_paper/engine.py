@@ -365,7 +365,9 @@ class Engine:
         for r in self.ledger.rows("SELECT * FROM books WHERE run=?", (self.run,)):
             if r["book"] in by_name:
                 by_name[r["book"]].start_sol = by_name[r["book"]].free_sol = r["start_sol"]
-        for r in self.ledger.rows("SELECT * FROM positions WHERE run=? ORDER BY id", (self.run,)):
+        # closed positions in closing order, so loss streaks and daily losses rebuild as they happened
+        for r in self.ledger.rows("SELECT * FROM positions WHERE run=? ORDER BY status='closed' DESC, closed_ts, id",
+                                  (self.run,)):
             book = by_name.get(r["book"])
             if not book:
                 continue

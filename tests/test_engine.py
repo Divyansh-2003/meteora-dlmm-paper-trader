@@ -403,3 +403,19 @@ def test_history_bars_have_no_lookahead_and_normalise_price():
     assert out[1][0].fee_usd == 400.0
     inv = history_bars(meta(cum_fees_usd=1901.0, price=1 / 3, sol_is_x=True), data, lambda ts: 100.0, 0.5, T0)
     assert inv[0][0].o == pytest.approx(0.5) and inv[0][0].h == pytest.approx(1.0) and inv[0][0].l == 0.25
+
+
+def test_carry_keeps_books_and_positions_but_not_recordings(tmp_path):
+    from dlmm_paper.ledger import carry_state
+    src, dst = str(tmp_path / "a.sqlite"), str(tmp_path / "b.sqlite")
+    a = Ledger(src)
+    a.book_start("r", "b@10", "b", 10.0, 0.2, 50.0, 1.0)
+    a._exec("INSERT INTO positions(run,book,pool,status,size_sol,size_cap) VALUES('r','b@10','p','open',0.1,'wallet_fraction')")
+    a.signal("r", 1.0, "p", "n", "b@10", False, ["tvl"], {})
+    a.commit()
+    a.db.close()
+    carry_state(src, dst)
+    b = Ledger(dst)
+    assert [tuple(r) for r in b.rows("SELECT book,start_sol FROM books")] == [("b@10", 0.2)]
+    assert [tuple(r) for r in b.rows("SELECT id,pool,status,size_cap FROM positions")] == [(1, "p", "open", "wallet_fraction")]
+    assert b.rows("SELECT count(*) c FROM signals")[0]["c"] == 0
