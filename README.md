@@ -36,8 +36,7 @@ no wallet. Start it once from the Actions tab ("record", Run workflow); stop it 
 - Balances and positions pass to the next segment through the `ledger-state` artifact, so P&L is cumulative
   and each segment's `positions` table holds every position so far. Signals, samples and bin snapshots are per segment.
 - A run starts its successor when it ends; an hourly schedule restarts the chain if a run dies.
-- At each handover about a minute is not sampled, and no book opens a position for the next 10 minutes while
-  pool history rebuilds. Open positions are still managed.
+- At each handover about a minute is not sampled. Open positions carry over and are still managed.
 - A run that is killed before it uploads loses that segment, and the next one resumes from the state before it.
 - Continuous recording uses about 43,000 runner minutes a month: free on a public repository, far over the
   free allowance on a private one.

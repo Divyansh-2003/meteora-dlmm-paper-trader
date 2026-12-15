@@ -67,6 +67,19 @@ jobs:
             unzip -o "$RUNNER_TEMP/state.zip" state.sqlite -d "$RUNNER_TEMP"
             python -m dlmm_paper --db segment.sqlite carry "$RUNNER_TEMP/state.sqlite"
           fi
+      - name: Check that every data source answers from this runner
+        if: github.event_name == 'pull_request'
+        run: |
+          python - <<'PY'
+          from dlmm_paper import net, sources
+          usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"  # public USDC mint, only to ask Jupiter for a quote
+          print("jupiter: 1 USDC sells for", sources.jupiter_sell_quote(usdc, 1_000_000), "SOL")
+          print("solana rpc slot", net.rpc_read("getSlot", []))
+          print("geckoterminal", len(net.get_json(sources.GECKO + "/pools/5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6/ohlcv/minute",
+                                                 {"limit": 5})["data"]["attributes"]["ohlcv_list"]), "candles")
+          print("meteora", len(net.get_json(sources.METEORA + "/pools", {"page_size": 5})["data"]), "pools")
+          assert sources.jupiter_sell_quote(usdc, 1_000_000)
+          PY
       - name: Record
         id: record
         run: |
