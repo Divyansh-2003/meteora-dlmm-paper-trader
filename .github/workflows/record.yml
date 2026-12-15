@@ -60,7 +60,7 @@ jobs:
             event=$(gh api "repos/${{ github.repository }}/actions/runs/$run" --jq '.event + " " + .path')
             case "$event" in
               "pull_request "*) echo "refusing state from a pull request run"; exit 1 ;;
-              *" .github/workflows/record.yml") ;;
+              *" .github/workflows/record.yml" | *" .github/workflows/record.yml@"*) ;;
               *) echo "refusing state from another workflow: $event"; exit 1 ;;
             esac
             gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/state.zip"
