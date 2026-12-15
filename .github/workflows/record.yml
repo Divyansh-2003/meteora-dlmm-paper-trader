@@ -224,8 +224,11 @@ jobs:
         env:
           CANCELLED: ${{ cancelled() }}
         run: |
-          if [ "$CANCELLED" = true ]; then kill "$(cat record.pid)" || true; fi
-          while [ ! -f record.exit ]; do sleep 5; done
+          # cancelled before or during this step: stop the recorder, then still wait for it to end
+          stop() { CANCELLED=true; kill "$(cat record.pid)" 2>/dev/null || true; }
+          trap stop INT TERM
+          if [ "$CANCELLED" = true ]; then stop; fi
+          while [ ! -f record.exit ]; do sleep 1 & wait $! || true; done
           tail -n +"$(( $(cat record.shown 2>/dev/null || echo 0) + 1 ))" record.log
           [ "$CANCELLED" = true ] || exit "$(cat record.exit)"
       - name: Pack
