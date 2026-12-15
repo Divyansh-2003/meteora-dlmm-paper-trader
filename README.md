@@ -32,7 +32,7 @@ delete it to resume. Entries also pause by themselves when data is stale.
 no wallet. Start it once from the Actions tab ("record", Run workflow); stop it by disabling the workflow.
 
 - Each run records one 5.5-hour segment (run name `actions-v1`, all books) and uploads it as the artifact
-  `segment-<run id>`: the gzipped SQLite ledger, the summary JSON and the positions CSV. Artifacts are kept 90 days.
+  `segment-<run id>-<attempt>`: the gzipped SQLite ledger, the summary JSON and the positions CSV. Artifacts are kept 90 days.
 - Balances and positions pass to the next segment through the `ledger-state` artifact, so P&L is cumulative
   and each segment's `positions` table holds every position so far. Signals, samples and bin snapshots are per segment.
 - A run starts its successor when it ends; an hourly schedule restarts the chain if a run dies.
