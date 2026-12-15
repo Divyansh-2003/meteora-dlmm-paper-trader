@@ -218,18 +218,16 @@ jobs:
           retention-days: 7
           overwrite: true
           compression-level: 0
-      - name: Stop the recorder if the run was cancelled
-        if: cancelled() && steps.record.conclusion == 'success'
-        run: |
-          touch record.cancelled
-          kill "$(cat record.pid)" 2>/dev/null || true
       # Runs even if a step above failed or the run was cancelled, so Pack never reads a ledger still being written.
       - name: Wait for the recorder to finish
         if: always() && steps.record.conclusion == 'success'
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          # cancelled during this step: stop the recorder, then still wait for it to end
+          # cancelled before or during this step: stop the recorder, then still wait for it to end
           stop() { touch record.cancelled; kill "$(cat record.pid)" 2>/dev/null || true; }
           trap stop INT TERM
+          if [ "$JOB_STATUS" = cancelled ]; then stop; fi
           while [ ! -f record.exit ]; do sleep 1 & wait $! || true; done
           tail -n +"$(( $(cat record.shown 2>/dev/null || echo 0) + 1 ))" record.log
           [ -f record.cancelled ] || exit "$(cat record.exit)"
