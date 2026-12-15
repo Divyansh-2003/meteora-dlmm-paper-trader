@@ -41,6 +41,7 @@ jobs:
       cancel-in-progress: false
     env:
       MINUTES: ${{ github.event_name == 'pull_request' && '3' || '330' }}
+      CHECKPOINT_S: ${{ github.event_name == 'pull_request' && '75' || '1800' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -80,11 +81,156 @@ jobs:
           print("meteora", len(net.get_json(sources.METEORA + "/pools", {"page_size": 5})["data"]), "pools")
           assert sources.jupiter_sell_quote(usdc, 1_000_000)
           PY
+      # The recorder runs in the background so the steps below can upload what it has written so far.
       - name: Record
         id: record
         run: |
-          python -m dlmm_paper --books "$BOOKS" --db segment.sqlite live --run "$RUN_NAME" --poll 15 \
-            --minutes "$MINUTES" --json summary.json --csv segment
+          nohup sh -c 'python -m dlmm_paper --books "$BOOKS" --db segment.sqlite live --run "$RUN_NAME" --poll 15 \
+            --minutes "$MINUTES" --json summary.json --csv segment > record.log 2>&1 & echo $! > record.pid
+            wait $!; echo $? > record.exit' > /dev/null 2>&1 &
+      - name: Checkpoint 1
+        id: cp1
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp1.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 2
+        id: cp2
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp2.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 3
+        id: cp3
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp3.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 4
+        id: cp4
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp4.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 5
+        id: cp5
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp5.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 6
+        id: cp6
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp6.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 7
+        id: cp7
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp7.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 8
+        id: cp8
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp8.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 9
+        id: cp9
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp9.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      - name: Checkpoint 10
+        id: cp10
+        continue-on-error: true
+        run: .github/checkpoint.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.cp10.outputs.made == 'true'
+        continue-on-error: true
+        with:
+          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checkpoint.sqlite.gz
+          retention-days: 7
+          overwrite: true
+          compression-level: 0
+      # Runs even if a step above failed or the run was cancelled, so Pack never reads a ledger still being written.
+      - name: Wait for the recorder to finish
+        if: always() && steps.record.conclusion == 'success'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          # cancelled before or during this step: stop the recorder, then still wait for it to end
+          stop() { touch record.cancelled; kill "$(cat record.pid)" 2>/dev/null || true; }
+          trap stop INT TERM
+          if [ "$JOB_STATUS" = cancelled ]; then stop; fi
+          while [ ! -f record.exit ]; do sleep 1 & wait $! || true; done
+          tail -n +"$(( $(cat record.shown 2>/dev/null || echo 0) + 1 ))" record.log
+          [ -f record.cancelled ] || exit "$(cat record.exit)"
       - name: Pack
         id: pack
         if: always() && steps.record.conclusion != 'skipped'
