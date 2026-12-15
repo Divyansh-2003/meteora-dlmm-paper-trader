@@ -102,6 +102,22 @@ class Ledger:
 _BIN = struct.Struct("<iQQ16s16s16s")
 
 
+def carry_state(src: str, dst: str) -> None:
+    """Start a new ledger at `dst` holding only the books and positions of `src`.
+
+    A recorder that works in segments keeps balances and open positions across them this way, while each
+    segment's signals, samples and bin snapshots stay in that segment's own file.
+    """
+    Ledger(src).db.close()  # bring an older file up to the current columns
+    out = Ledger(dst)
+    out.db.execute("ATTACH DATABASE ? AS src", (src,))
+    for table in ("books", "positions"):
+        cols = ",".join(r["name"] for r in out.db.execute(f"PRAGMA table_info({table})"))
+        out.db.execute(f"INSERT INTO {table}({cols}) SELECT {cols} FROM src.{table}")
+    out.db.commit()
+    out.db.close()
+
+
 def pack_bins(bins) -> bytes:
     """Compress [(bin_id, amount_x, amount_y, liquidity_supply, fee_x_per_token, fee_y_per_token)]."""
     return zlib.compress(b"".join(

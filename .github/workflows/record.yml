@@ -1,0 +1,88 @@
+# Read-only live paper recorder. No secrets, no wallet: it only reads public market data.
+# Each run records one segment, uploads it as an artifact, hands balances and open positions to the next
+# run, and starts that run itself. The hourly schedule only restarts the chain if it ever breaks.
+name: record
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+  pull_request:
+    paths: [".github/workflows/record.yml"]
+permissions:
+  contents: read
+  actions: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  RUN_NAME: actions-v1
+  BOOKS: all
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - id: check
+        run: |
+          go=true
+          if [ "${{ github.event_name }}" = schedule ]; then
+            others=$(gh api "repos/${{ github.repository }}/actions/workflows/record.yml/runs?per_page=30" \
+              --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }} and .event != "pull_request"
+                     and (.status == "in_progress" or .status == "queued" or .status == "pending"))] | length')
+            [ "$others" -gt 0 ] && go=false
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+  record:
+    needs: guard
+    if: needs.guard.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    concurrency:
+      group: record-${{ github.event_name == 'pull_request' && github.run_id || 'main' }}
+      cancel-in-progress: false
+    env:
+      MINUTES: ${{ github.event_name == 'pull_request' && '3' || '330' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Carry balances and open positions over from the previous segment
+        if: github.event_name != 'pull_request'
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=ledger-state&per_page=1" \
+            --jq '.artifacts[0] | select(.expired == false) | .id')
+          if [ -n "$id" ]; then
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > state.zip
+            unzip -o state.zip
+            python -m dlmm_paper --db segment.sqlite carry state.sqlite
+          fi
+      - name: Record
+        run: |
+          python -m dlmm_paper --books "$BOOKS" --db segment.sqlite live --run "$RUN_NAME" --poll 15 \
+            --minutes "$MINUTES" --json summary.json --csv segment
+      - name: Pack
+        if: always()
+        run: |
+          rm -f state.sqlite
+          python -m dlmm_paper --db state.sqlite carry segment.sqlite
+          gzip -6 segment.sqlite
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: ledger-state
+          path: state.sqlite
+          retention-days: 90
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: segment-${{ github.run_id }}
+          path: |
+            segment.sqlite.gz
+            summary.json
+            segment_positions.csv
+          retention-days: 90
+          compression-level: 0
+      - name: Start the next segment
+        if: always() && github.event_name != 'pull_request'
+        run: gh workflow run record.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"

@@ -26,6 +26,22 @@ python3 -m pytest -q
 Create a file named `PAUSE` in the working directory to stop new entries (open positions are still managed);
 delete it to resume. Entries also pause by themselves when data is stale.
 
+## Recording on GitHub Actions
+
+`.github/workflows/record.yml` keeps the live paper recorder running without a server. It uses no secrets and
+no wallet. Start it once from the Actions tab ("record", Run workflow); stop it by disabling the workflow.
+
+- Each run records one 5.5-hour segment (run name `actions-v1`, all books) and uploads it as the artifact
+  `segment-<run id>`: the gzipped SQLite ledger, the summary JSON and the positions CSV. Artifacts are kept 90 days.
+- Balances and positions pass to the next segment through the `ledger-state` artifact, so P&L is cumulative
+  and each segment's `positions` table holds every position so far. Signals, samples and bin snapshots are per segment.
+- A run starts its successor when it ends; an hourly schedule restarts the chain if a run dies.
+- At each handover about a minute is not sampled, and no book opens a position for the next 10 minutes while
+  pool history rebuilds. Open positions are still managed.
+- A run that is killed before it uploads loses that segment, and the next one resumes from the state before it.
+- Continuous recording uses about 43,000 runner minutes a month: free on a public repository, far over the
+  free allowance on a private one.
+
 ## What it does
 
 - **Live**: every 15 s it reads all SOL-paired pools passing a volume/TVL filter from the Meteora Data API, stores

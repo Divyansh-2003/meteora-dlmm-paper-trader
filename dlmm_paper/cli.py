@@ -71,6 +71,8 @@ def main(argv=None) -> int:
         p.add_argument("--json", help="write the summary as JSON")
         p.add_argument("--csv", help="write <prefix>_positions.csv and <prefix>_signals.csv")
     sub.add_parser("config", help="print the default config as JSON")
+    cy = sub.add_parser("carry", help="start a new ledger at --db with only the books and positions of another")
+    cy.add_argument("source", help="ledger to carry balances and positions from")
 
     args = ap.parse_args(argv)
     sim, books = load_config(args.config, args.books)
@@ -81,6 +83,12 @@ def main(argv=None) -> int:
         setattr(sim, k, type(getattr(sim, k))(v))
     if args.cmd == "config":
         print(dump_config(sim, books))
+        return 0
+    if args.cmd == "carry":
+        from .ledger import carry_state
+        if os.path.exists(args.db):
+            ap.error(f"{args.db} already exists")
+        carry_state(args.source, args.db)
         return 0
     ledger = Ledger(args.db)
     if args.cmd == "report":
